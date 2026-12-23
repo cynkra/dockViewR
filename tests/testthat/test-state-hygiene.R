@@ -529,3 +529,104 @@ test_that("a failed restore does not wedge `_state`", {
 
   app$stop()
 })
+
+test_that("floating group move and resize persist to `_state` and restore", {
+  skip_on_cran()
+
+  appdir <- system.file(package = "dockViewR", "examples", "state")
+
+  app <- AppDriver$new(
+    appdir,
+    name = "state_floating_group",
+    seed = 121,
+    height = 752,
+    width = 1211
+  )
+  on.exit(app$stop(), add = TRUE)
+  app$wait_for_idle()
+
+  app$run_js(
+    "window.__drag = function (el, dx, dy, opts) {
+       var r = el.getBoundingClientRect();
+       var x = r.left + r.width / 2;
+       var y = r.top + r.height / 2;
+       el.dispatchEvent(new PointerEvent('pointerdown', Object.assign({
+         bubbles: true, cancelable: true, clientX: x, clientY: y
+       }, opts || {})));
+       window.dispatchEvent(new PointerEvent('pointermove', {
+         bubbles: true, clientX: x, clientY: y
+       }));
+       window.dispatchEvent(new PointerEvent('pointermove', {
+         bubbles: true, clientX: x + dx, clientY: y + dy
+       }));
+       window.dispatchEvent(new PointerEvent('pointerup', {
+         bubbles: true, clientX: x + dx, clientY: y + dy
+       }));
+     };"
+  )
+
+  # Shift-drag a tab to float it: floating groups are enabled by default.
+  app$run_js(
+    "window.__drag(document.getElementById('dock-tab-a'), 40, 40, { shiftKey: true });"
+  )
+  app$wait_for_idle()
+
+  floated <- app$get_js(
+    "Shiny.shinyapp.$inputValues['dock_state'].floatingGroups"
+  )
+  expect_length(floated, 1)
+
+  # Move and resize must each emit a settled `_state` carrying the new bounds.
+  app$run_js(
+    "window.__c = 0;
+     var o = Shiny.setInputValue;
+     Shiny.setInputValue = function (n, v, p) {
+       if (typeof n === 'string' && /_state$/.test(n)) window.__c++;
+       return o.apply(this, arguments);
+     };
+     window.__drag(
+       document.querySelector('.dv-resize-container .dv-floating-titlebar'),
+       80, 10
+     );"
+  )
+  app$wait_for_idle()
+
+  expect_equal(unlist(app$get_js("window.__c")), 1)
+  moved <- app$get_js(
+    "Shiny.shinyapp.$inputValues['dock_state'].floatingGroups[0].position"
+  )
+  expect_gt(moved$left, floated[[1]]$position$left)
+
+  app$run_js(
+    "window.__c = 0;
+     window.__drag(
+       document.querySelector('.dv-resize-container .dv-resize-handle-right'),
+       60, 0
+     );"
+  )
+  app$wait_for_idle()
+
+  expect_equal(unlist(app$get_js("window.__c")), 1)
+  resized <- app$get_js(
+    "Shiny.shinyapp.$inputValues['dock_state'].floatingGroups[0].position"
+  )
+  expect_gt(resized$width, moved$width)
+
+  app$click("save")
+  app$wait_for_idle()
+  app$run_js(
+    "window.__drag(
+       document.querySelector('.dv-resize-container .dv-floating-titlebar'),
+       30, 10
+     );"
+  )
+  app$wait_for_idle()
+  app$click("restore")
+  app$wait_for_idle()
+
+  restored <- app$get_js(
+    "Shiny.shinyapp.$inputValues['dock_state'].floatingGroups[0].position"
+  )
+  expect_lt(abs(restored$left - resized$left), 1)
+  expect_lt(abs(restored$width - resized$width), 1)
+})

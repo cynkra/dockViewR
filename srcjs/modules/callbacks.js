@@ -127,6 +127,13 @@ const setDockViewCallbacks = (id, api) => {
 
   api.onDidMaximizedGroupChange(requestSync);
 
+  // Moving or resizing a floating group fires only `onDidLayoutChange` on the
+  // public api; the overlay's `onDidChangeEnd` boundary is re-emitted on the
+  // underlying component as `onDidEndFloatingGroupDrag` (subscribed and disposed
+  // per floating window by dockview itself), so hooking it here persists the
+  // settled floating geometry into `_state` on release.
+  api.component?.onDidEndFloatingGroupDrag?.(requestSync);
+
   api.onDidAddPanel((e) => {
     requestSync();
     if (HTMLWidgets.shinyMode) {
